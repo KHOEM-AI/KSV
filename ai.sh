@@ -189,8 +189,33 @@ start_mik() {
 }
 CAI_SH="$HOME/CAI/ai.sh"
 start_cai() { [ -f "$CAI_SH" ] && bash "$CAI_SH" start; }
+# VTH vault (~/VTH/khoem-now): UI :5177 at /VTH/ (proxies /ki-api to KI :5001). Log: ~/vth.log
+VTH_DIR="${VTH_DIR:-$HOME/VTH/khoem-now}"
+VTH_PORT="${VTH_PORT:-5177}"
+VTHPID="$HOME/.vth.pid"
+stop_vth() {
+  [ -f "$VTHPID" ] && kill "$(cat "$VTHPID")" 2>/dev/null
+  rm -f "$VTHPID"
+  pkill -f "$VTH_DIR/node_modules/.bin/vite" 2>/dev/null
+  pkill -f "vite.js.*--port $VTH_PORT" 2>/dev/null
+  return 0
+}
+start_vth() {
+  [ -d "$VTH_DIR/node_modules" ] || { echo "  x VTH vault: run 'npm install' in $VTH_DIR first"; return; }
+  if curl -s -o /dev/null -m 2 "http://127.0.0.1:$VTH_PORT/VTH/"; then
+    echo "  ✔ VTH vault      :$VTH_PORT (already running)"; return
+  fi
+  [ -f "$VTH_DIR/public/manifest.json" ] || ( cd "$VTH_DIR" && node generate-manifest.mjs >/dev/null 2>&1 )
+  ( cd "$VTH_DIR" && exec node node_modules/vite/bin/vite.js --host "${VTH_HOST:-127.0.0.1}" --port "$VTH_PORT" --strictPort >"$HOME/vth.log" 2>&1 ) &
+  echo $! > "$VTHPID"
+  for _ in $(seq 1 25); do
+    curl -s -o /dev/null -m 2 "http://127.0.0.1:$VTH_PORT/VTH/" && { echo "  ✔ VTH vault      :$VTH_PORT"; return; }
+    sleep 1
+  done
+  echo "  ✘ VTH vault not ready (log: ~/vth.log)"
+}
 # stop_cai also stops the KSV UI/API and MI-K, so every stop path covers them
-stop_cai() { [ -f "$CAI_SH" ] && bash "$CAI_SH" stop >/dev/null 2>&1; stop_ksv; stop_mik; stop_db; }
+stop_cai() { [ -f "$CAI_SH" ] && bash "$CAI_SH" stop >/dev/null 2>&1; stop_ksv; stop_mik; stop_vth; stop_db; }
 
 # ===== ai status =====
 svc() {
@@ -215,6 +240,7 @@ ai_status() {
   svc "KSV database" 8088 /debug/readyz
   svc "KSV UI" 5173
   svc "MI-K 3D" 5176
+  svc "VTH vault" "$VTH_PORT" /VTH/
   svc "KHOEM_AI API" 8790
   svc "CIDC API" 8800
   svc "CIDC UI" 5190
@@ -274,6 +300,9 @@ ai_check() {
   cchk "MI-K /ki registry/apis (blk)" 403 http://127.0.0.1:5176/ki/api/registry/apis
   cchk "CAI /ki scans"                200 http://127.0.0.1:5180/ki/api/scans
   cchk "CAI /ki colors (blocked)"     403 http://127.0.0.1:5180/ki/api/colors
+  cchk "VTH vault UI"                 200 http://127.0.0.1:$VTH_PORT/VTH/
+  cchk "VTH /ki-api files"            200 http://127.0.0.1:$VTH_PORT/ki-api/v1/files
+  CK_OPT=1 cchk "VTH manifest.json"   200 http://127.0.0.1:$VTH_PORT/VTH/manifest.json
   echo "Other services:"
   cchk "KHOEM_AI health"              200 http://127.0.0.1:8790/health
   cchk "AI backend status"            200 http://127.0.0.1:8787/api/status
@@ -404,6 +433,7 @@ case "${1:-run}" in
     start_db
     start_ksv
     start_mik
+    start_vth
     bash "$LAUNCHER" run &
     LPID=$!
     for _ in $(seq 1 90); do
@@ -413,7 +443,7 @@ case "${1:-run}" in
     ( cd "$GW" && set -a && . ./.env && set +a && PORT=4000 exec node "$GW/server.js" ) &
     GPID=$!
     echo "  ✔ KSV gateway    :4000"
-    echo "  → AI http://localhost:5175   MI-K 3D http://localhost:5176"
+    echo "  → AI http://localhost:5175   MI-K 3D http://localhost:5176   Vault http://localhost:$VTH_PORT/VTH/"
     trap 'stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; kill $GPID 2>/dev/null; kill $LPID 2>/dev/null; wait 2>/dev/null; exit' INT TERM
     wait $LPID
     kill $GPID 2>/dev/null
