@@ -246,6 +246,33 @@ start_mik() {
 
 CAI_SH="$HOME/CAI/ai.sh"
 start_cai() { [ -f "$CAI_SH" ] && bash "$CAI_SH" start; }
+# EI-T web calculator (~/EI-T/web, static files): :5178. Log: ~/eit-web.log
+EITWEB_DIR="${EITWEB_DIR:-$HOME/EI-T/web}"
+EITWEB_PORT="${EITWEB_PORT:-5178}"
+EITWEBPID="$HOME/.eit-web.pid"
+stop_eitweb() {
+  [ -f "$EITWEBPID" ] && kill "$(cat "$EITWEBPID")" 2>/dev/null
+  rm -f "$EITWEBPID"
+  pkill -f "http.server $EITWEB_PORT" 2>/dev/null
+  return 0
+}
+start_eitweb() {
+  [ -f "$EITWEB_DIR/index.html" ] || { echo "  x EI-T web: $EITWEB_DIR/index.html not found"; return; }
+  command -v python >/dev/null || { echo "  x EI-T web: python not found"; return; }
+  if curl -s -o /dev/null -m 2 "http://127.0.0.1:$EITWEB_PORT/index.html"; then
+    echo "  ✔ EI-T web       :$EITWEB_PORT (endpoint responds)"; return
+  fi
+  if port_open "$EITWEB_PORT"; then
+    echo "  ✘ PORT CONFLICT: EI-T web :$EITWEB_PORT"; return
+  fi
+  ( cd "$EITWEB_DIR" && exec python -m http.server "$EITWEB_PORT" --bind 127.0.0.1 >"$HOME/eit-web.log" 2>&1 ) &
+  echo $! > "$EITWEBPID"
+  for _ in $(seq 1 15); do
+    curl -s -o /dev/null -m 2 "http://127.0.0.1:$EITWEB_PORT/index.html" && { echo "  ✔ EI-T web       :$EITWEB_PORT"; return; }
+    sleep 1
+  done
+  echo "  ✘ EI-T web not ready (~/eit-web.log)"
+}
 # VTH vault (~/VTH/khoem-now): UI :5177 at /VTH/ (proxies /ki-api to KI :5001). Log: ~/vth.log
 VTH_DIR="${VTH_DIR:-$HOME/VTH/khoem-now}"
 VTH_PORT="${VTH_PORT:-5177}"
@@ -312,6 +339,7 @@ ai_status() {
   svc "KSV UI" 5173
   svc "MI-K 3D" 5176
   svc "VTH vault" "$VTH_PORT" /VTH/
+  svc "EI-T web" "$EITWEB_PORT" /index.html
   svc "KHOEM_AI API" 8790
   svc "CIDC API" 8800
   svc "CIDC UI" 5190
@@ -372,6 +400,8 @@ ai_check() {
   cchk "CAI /ki scans"                200 http://127.0.0.1:5180/ki/api/scans
   cchk "CAI /ki colors (blocked)"     403 http://127.0.0.1:5180/ki/api/colors
   cchk "VTH vault UI"                 200 http://127.0.0.1:$VTH_PORT/VTH/
+  cchk "EI-T web page"                200 http://127.0.0.1:$EITWEB_PORT/index.html
+  CK_OPT=1 cchk "IQ-AI sound page"    200 http://127.0.0.1:8799/ui
   cchk "VTH /ki-api files"            200 http://127.0.0.1:$VTH_PORT/ki-api/v1/files
   CK_OPT=1 cchk "VTH manifest.json"   200 http://127.0.0.1:$VTH_PORT/VTH/manifest.json
   echo "Other services:"
@@ -491,8 +521,8 @@ case "${1:-run}" in
   check)   ai_check ;;
   brand)   ai_brand "${2:-}" ;;
   audit)   ai_audit ;;
-  stop)    stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_db; bash "$LAUNCHER" stop ;;
-  restart) stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_db; bash "$LAUNCHER" stop; exec bash "$0" run ;;
+  stop)    stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_eitweb; stop_db; bash "$LAUNCHER" stop ;;
+  restart) stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_eitweb; stop_db; bash "$LAUNCHER" stop; exec bash "$0" run ;;
   run)
     stop_gw
     start_iqai
@@ -505,6 +535,7 @@ case "${1:-run}" in
     start_ksv
     start_mik
     start_vth
+    start_eitweb
     bash "$LAUNCHER" run &
     LPID=$!
     for _ in $(seq 1 90); do
@@ -517,7 +548,7 @@ case "${1:-run}" in
     echo "  → AI         http://localhost:5175"
     echo "  → MI-K 3D    http://localhost:$MIK_PORT"
     echo "  → Vault      http://localhost:$VTH_PORT/VTH/"
-    trap 'stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_db; kill $GPID 2>/dev/null; kill $LPID 2>/dev/null; wait 2>/dev/null; exit' INT TERM
+    trap 'stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_eitweb; stop_db; kill $GPID 2>/dev/null; kill $LPID 2>/dev/null; wait 2>/dev/null; exit' INT TERM
     wait $LPID
     kill $GPID 2>/dev/null
     stop_iqai
@@ -529,6 +560,7 @@ case "${1:-run}" in
     stop_ksv
     stop_mik
     stop_vth
+    stop_eitweb
     stop_db
     ;;
   *) echo "usage: ai [run|stop|restart|status|check|brand [--approve]|audit]"; exit 1 ;;
