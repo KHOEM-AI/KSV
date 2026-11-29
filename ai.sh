@@ -81,6 +81,8 @@ start_phone() {
 KSV_DIR="${KSV_DIR:-$HOME/KSV/khoem-now}"
 KSVAPI_PID="$HOME/.ksv-api.pid"
 KSVUI_PID="$HOME/.ksv-ui.pid"
+port_open() { (echo > "/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
 stop_ksv() {
   for f in "$KSVAPI_PID" "$KSVUI_PID"; do
     [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
@@ -88,33 +90,46 @@ stop_ksv() {
   done
 }
 start_ksv() {
-  [ -d "$KSV_DIR/node_modules" ] || { echo "  x KSV UI/API: run 'npm install' in $KSV_DIR first"; return; }
+  [ -d "$KSV_DIR/node_modules" ] || { echo "  x KSV UI/API: npm install required"; return 1; }
   local api=0 ui=0
+
   if curl -s -o /dev/null -m 2 http://127.0.0.1:3000/; then
     api=1
+    echo "  ✔ KSV API :3000 (endpoint responds)"
+  elif port_open 3000; then
+    echo "  ✘ PORT CONFLICT: KSV API :3000"
+    api=2
   elif [ -f "$KSV_DIR/.env" ]; then
-    ( cd "$KSV_DIR" && exec node --env-file=.env --experimental-strip-types src/server.ts >"$HOME/ksv-api.log" 2>&1 ) &
+    ( cd "$KSV_DIR" && PORT=3000 exec node --env-file=.env --experimental-strip-types src/server.ts >"$HOME/ksv-api.log" 2>&1 ) &
     echo $! > "$KSVAPI_PID"
   else
-    echo "  x KSV API: $KSV_DIR/.env not found"
+    echo "  x KSV API .env missing"
     api=2
   fi
+
   if curl -s -o /dev/null -m 2 http://127.0.0.1:5173/; then
     ui=1
+    echo "  ✔ KSV UI :5173 (endpoint responds)"
+  elif port_open 5173; then
+    echo "  ✘ PORT CONFLICT: KSV UI :5173"
+    ui=2
   else
-    ( cd "$KSV_DIR" && exec node node_modules/vite/bin/vite.js >"$HOME/ksv-ui.log" 2>&1 ) &
+    ( cd "$KSV_DIR" && exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5173 --strictPort >"$HOME/ksv-ui.log" 2>&1 ) &
     echo $! > "$KSVUI_PID"
   fi
+
   for _ in $(seq 1 25); do
     [ "$api" = 0 ] && curl -s -o /dev/null -m 2 http://127.0.0.1:3000/ && api=1
     [ "$ui" = 0 ] && curl -s -o /dev/null -m 2 http://127.0.0.1:5173/ && ui=1
     [ "$api" != 0 ] && [ "$ui" != 0 ] && break
     sleep 1
   done
-  [ "$api" = 1 ] && echo "  ✔ KSV API        :3000"
-  [ "$api" = 0 ] && echo "  ✘ KSV API not ready (log: ~/ksv-api.log)"
-  [ "$ui" = 1 ] && echo "  ✔ KSV UI         :5173"
-  [ "$ui" = 0 ] && echo "  ✘ KSV UI not ready (log: ~/ksv-ui.log)"
+
+  [ "$api" = 1 ] && echo "  ✔ KSV API :3000"
+  [ "$api" = 0 ] && echo "  ✘ KSV API not ready (~/ksv-api.log)"
+  [ "$ui" = 1 ] && echo "  ✔ KSV UI :5173"
+  [ "$ui" = 0 ] && echo "  ✘ KSV UI not ready (~/ksv-ui.log)"
+  [ "$api" = 1 ] && [ "$ui" = 1 ]
 }
 
 # KHOEM-AI: local FerretDB + SQLite
@@ -122,22 +137,49 @@ FDB_BIN="${FDB_BIN:-$HOME/go/bin/ferretdb}"
 DB_DIR="${KSV_DB_DIR:-$HOME/KHOEM-AI}"
 DBPID="$HOME/.ferretdb.pid"
 
+is_ferretdb_pid() {
+  local pid="$1" cmd
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  [ -r "/proc/$pid/cmdline" ] || return 1
+  cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
+  [[ "$cmd" == *"/ferretdb"* ]]
+}
+
 stop_db() {
   if [ -f "$DBPID" ]; then
-    kill "$(cat "$DBPID")" 2>/dev/null || true
+    local pid
+    pid="$(cat "$DBPID" 2>/dev/null)"
+    if is_ferretdb_pid "$pid"; then
+      kill "$pid" 2>/dev/null || true
+      echo "  ✔ FerretDB stop requested (PID $pid)"
+    else
+      echo "  ! FerretDB PID is stale or not FerretDB; leaving process untouched"
+    fi
     rm -f "$DBPID"
   fi
 }
 
 start_db() {
-  [ -x "$FDB_BIN" ] || {
-    echo "  x KHOEM-AI: FerretDB binary not found"
-    return 1
-  }
+  [ -x "$FDB_BIN" ] || { echo "  x FerretDB binary not found"; return 1; }
 
-  if (echo > /dev/tcp/127.0.0.1/27017) 2>/dev/null; then
-    echo "  ✔ KHOEM-AI     :27017 (already running)"
-    return 0
+  if [ -f "$DBPID" ]; then
+    local pid
+    pid="$(cat "$DBPID" 2>/dev/null)"
+    if is_ferretdb_pid "$pid"; then
+      if curl -fsS --max-time 3 http://127.0.0.1:8088/debug/readyz >/dev/null 2>&1; then
+        echo "  ✔ FerretDB already running (PID $pid)"
+        return 0
+      fi
+      echo "  ! FerretDB process exists but health check failed; not starting another"
+      return 1
+    fi
+    echo "  ! Stale FerretDB PID file; removing it"
+    rm -f "$DBPID"
+  fi
+
+  if port_open 27017 || port_open 8088; then
+    echo "  ✘ PORT CONFLICT: :27017 or :8088 occupied by an unverified process"
+    return 1
   fi
 
   mkdir -p "$DB_DIR" || return 1
@@ -150,18 +192,18 @@ start_db() {
     --debug-addr=127.0.0.1:8088 \
     --telemetry=disable \
     > "$HOME/ferretdb.log" 2>&1 &
-
   echo $! > "$DBPID"
 
   for _ in $(seq 1 15); do
-    if (echo > /dev/tcp/127.0.0.1/27017) 2>/dev/null; then
-      echo "  ✔ KHOEM-AI     :27017"
+    if is_ferretdb_pid "$(cat "$DBPID" 2>/dev/null)" &&
+       curl -fsS --max-time 2 http://127.0.0.1:8088/debug/readyz >/dev/null 2>&1; then
+      echo "  ✔ FerretDB ready"
       return 0
     fi
     sleep 1
   done
 
-  echo "  x KHOEM-AI not ready; see ~/ferretdb.log"
+  echo "  x FerretDB not ready; see ~/ferretdb.log"
   return 1
 }
 
@@ -170,23 +212,38 @@ MIK_DIR="${MIK_DIR:-$HOME/MI-K-VISION-3D}"
 MIK_PORT="${MIK_PORT:-5176}"
 MIKPID="$HOME/.mik-3d.pid"
 stop_mik() {
-  [ -f "$MIKPID" ] && kill "$(cat "$MIKPID")" 2>/dev/null
-  rm -f "$MIKPID"
-  pkill -f "vite.js.*--port $MIK_PORT" 2>/dev/null
-}
-start_mik() {
-  [ -d "$MIK_DIR/node_modules" ] || { echo "  x MI-K 3D: run 'npm install' in $MIK_DIR first"; return; }
-  if curl -s -o /dev/null -m 2 "http://127.0.0.1:$MIK_PORT/"; then
-    echo "  ✔ MI-K 3D        :$MIK_PORT (already running)"; return
+  if [ -f "$MIKPID" ]; then
+    kill "$(cat "$MIKPID")" 2>/dev/null || true
+    rm -f "$MIKPID"
   fi
+}
+
+start_mik() {
+  [ -d "$MIK_DIR/node_modules" ] || { echo "  x MI-K npm install required"; return 1; }
+
+  if curl -s -o /dev/null -m 2 "http://127.0.0.1:$MIK_PORT/"; then
+    echo "  ✔ MI-K 3D :$MIK_PORT (endpoint responds)"
+    return 0
+  fi
+  if port_open "$MIK_PORT"; then
+    echo "  ✘ PORT CONFLICT: MI-K :$MIK_PORT"
+    return 1
+  fi
+
   ( cd "$MIK_DIR" && exec node node_modules/vite/bin/vite.js --host "${MIK_HOST:-127.0.0.1}" --port "$MIK_PORT" --strictPort >"$HOME/mik-3d.log" 2>&1 ) &
   echo $! > "$MIKPID"
+
   for _ in $(seq 1 25); do
-    curl -s -o /dev/null -m 2 "http://127.0.0.1:$MIK_PORT/" && { echo "  ✔ MI-K 3D        :$MIK_PORT"; return; }
+    curl -s -o /dev/null -m 2 "http://127.0.0.1:$MIK_PORT/" && {
+      echo "  ✔ MI-K 3D :$MIK_PORT"
+      return 0
+    }
     sleep 1
   done
-  echo "  ✘ MI-K 3D not ready (log: ~/mik-3d.log)"
+  echo "  ✘ MI-K not ready (~/mik-3d.log)"
+  return 1
 }
+
 CAI_SH="$HOME/CAI/ai.sh"
 start_cai() { [ -f "$CAI_SH" ] && bash "$CAI_SH" start; }
 # VTH vault (~/VTH/khoem-now): UI :5177 at /VTH/ (proxies /ki-api to KI :5001). Log: ~/vth.log
@@ -194,28 +251,42 @@ VTH_DIR="${VTH_DIR:-$HOME/VTH/khoem-now}"
 VTH_PORT="${VTH_PORT:-5177}"
 VTHPID="$HOME/.vth.pid"
 stop_vth() {
-  [ -f "$VTHPID" ] && kill "$(cat "$VTHPID")" 2>/dev/null
-  rm -f "$VTHPID"
-  pkill -f "$VTH_DIR/node_modules/.bin/vite" 2>/dev/null
-  pkill -f "vite.js.*--port $VTH_PORT" 2>/dev/null
+  if [ -f "$VTHPID" ]; then
+    kill "$(cat "$VTHPID")" 2>/dev/null || true
+    rm -f "$VTHPID"
+  fi
   return 0
 }
+
 start_vth() {
-  [ -d "$VTH_DIR/node_modules" ] || { echo "  x VTH vault: run 'npm install' in $VTH_DIR first"; return; }
+  [ -d "$VTH_DIR/node_modules" ] || { echo "  x VTH npm install required"; return 1; }
+
   if curl -s -o /dev/null -m 2 "http://127.0.0.1:$VTH_PORT/VTH/"; then
-    echo "  ✔ VTH vault      :$VTH_PORT (already running)"; return
+    echo "  ✔ VTH :$VTH_PORT (endpoint responds)"
+    return 0
   fi
+  if port_open "$VTH_PORT"; then
+    echo "  ✘ PORT CONFLICT: VTH :$VTH_PORT"
+    return 1
+  fi
+
   [ -f "$VTH_DIR/public/manifest.json" ] || ( cd "$VTH_DIR" && node generate-manifest.mjs >/dev/null 2>&1 )
   ( cd "$VTH_DIR" && exec node node_modules/vite/bin/vite.js --host "${VTH_HOST:-127.0.0.1}" --port "$VTH_PORT" --strictPort >"$HOME/vth.log" 2>&1 ) &
   echo $! > "$VTHPID"
+
   for _ in $(seq 1 25); do
-    curl -s -o /dev/null -m 2 "http://127.0.0.1:$VTH_PORT/VTH/" && { echo "  ✔ VTH vault      :$VTH_PORT"; return; }
+    curl -s -o /dev/null -m 2 "http://127.0.0.1:$VTH_PORT/VTH/" && {
+      echo "  ✔ VTH :$VTH_PORT"
+      return 0
+    }
     sleep 1
   done
-  echo "  ✘ VTH vault not ready (log: ~/vth.log)"
+  echo "  ✘ VTH not ready (~/vth.log)"
+  return 1
 }
+
 # stop_cai also stops the KSV UI/API and MI-K, so every stop path covers them
-stop_cai() { [ -f "$CAI_SH" ] && bash "$CAI_SH" stop >/dev/null 2>&1; stop_ksv; stop_mik; stop_vth; stop_db; }
+stop_cai() { [ -f "$CAI_SH" ] && bash "$CAI_SH" stop >/dev/null 2>&1; }
 
 # ===== ai status =====
 svc() {
@@ -237,7 +308,7 @@ ai_status() {
   svc "CAI scan" 5180 /cai-scan.html
   svc "CAI share" 5181
   svc "KSV API" 3000
-  svc "KSV database" 8088 /debug/readyz
+  svc "FerretDB debug" 8088 /debug/readyz
   svc "KSV UI" 5173
   svc "MI-K 3D" 5176
   svc "VTH vault" "$VTH_PORT" /VTH/
@@ -420,8 +491,8 @@ case "${1:-run}" in
   check)   ai_check ;;
   brand)   ai_brand "${2:-}" ;;
   audit)   ai_audit ;;
-  stop)    stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; bash "$LAUNCHER" stop ;;
-  restart) stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; bash "$LAUNCHER" stop; exec bash "$0" run ;;
+  stop)    stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_db; bash "$LAUNCHER" stop ;;
+  restart) stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_db; bash "$LAUNCHER" stop; exec bash "$0" run ;;
   run)
     stop_gw
     start_iqai
@@ -444,7 +515,7 @@ case "${1:-run}" in
     GPID=$!
     echo "  ✔ KSV gateway    :4000"
     echo "  → AI http://localhost:5175   MI-K 3D http://localhost:5176   Vault http://localhost:$VTH_PORT/VTH/"
-    trap 'stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; kill $GPID 2>/dev/null; kill $LPID 2>/dev/null; wait 2>/dev/null; exit' INT TERM
+    trap 'stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_db; kill $GPID 2>/dev/null; kill $LPID 2>/dev/null; wait 2>/dev/null; exit' INT TERM
     wait $LPID
     kill $GPID 2>/dev/null
     stop_iqai
@@ -453,6 +524,10 @@ case "${1:-run}" in
     stop_torch
     stop_phone
     stop_cai
+    stop_ksv
+    stop_mik
+    stop_vth
+    stop_db
     ;;
   *) echo "usage: ai [run|stop|restart|status|check|brand [--approve]|audit]"; exit 1 ;;
 esac
