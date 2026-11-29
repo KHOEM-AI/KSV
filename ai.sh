@@ -95,7 +95,7 @@ start_ksv() {
 
   if curl -s -o /dev/null -m 2 http://127.0.0.1:3000/; then
     api=1
-    echo "  ✔ KSV API :3000 (endpoint responds)"
+    echo "  ✔ KSV API        :3000 (endpoint responds)"
   elif port_open 3000; then
     echo "  ✘ PORT CONFLICT: KSV API :3000"
     api=2
@@ -109,7 +109,7 @@ start_ksv() {
 
   if curl -s -o /dev/null -m 2 http://127.0.0.1:5173/; then
     ui=1
-    echo "  ✔ KSV UI :5173 (endpoint responds)"
+    echo "  ✔ KSV UI         :5173 (endpoint responds)"
   elif port_open 5173; then
     echo "  ✘ PORT CONFLICT: KSV UI :5173"
     ui=2
@@ -125,9 +125,9 @@ start_ksv() {
     sleep 1
   done
 
-  [ "$api" = 1 ] && echo "  ✔ KSV API :3000"
+  [ "$api" = 1 ] && echo "  ✔ KSV API        :3000"
   [ "$api" = 0 ] && echo "  ✘ KSV API not ready (~/ksv-api.log)"
-  [ "$ui" = 1 ] && echo "  ✔ KSV UI :5173"
+  [ "$ui" = 1 ] && echo "  ✔ KSV UI         :5173"
   [ "$ui" = 0 ] && echo "  ✘ KSV UI not ready (~/ksv-ui.log)"
   [ "$api" = 1 ] && [ "$ui" = 1 ]
 }
@@ -197,7 +197,7 @@ start_db() {
   for _ in $(seq 1 15); do
     if is_ferretdb_pid "$(cat "$DBPID" 2>/dev/null)" &&
        curl -fsS --max-time 2 http://127.0.0.1:8088/debug/readyz >/dev/null 2>&1; then
-      echo "  ✔ FerretDB ready"
+      echo "  ✔ FerretDB       :27017"
       return 0
     fi
     sleep 1
@@ -222,7 +222,7 @@ start_mik() {
   [ -d "$MIK_DIR/node_modules" ] || { echo "  x MI-K npm install required"; return 1; }
 
   if curl -s -o /dev/null -m 2 "http://127.0.0.1:$MIK_PORT/"; then
-    echo "  ✔ MI-K 3D :$MIK_PORT (endpoint responds)"
+    echo "  ✔ MI-K 3D        :$MIK_PORT (endpoint responds)"
     return 0
   fi
   if port_open "$MIK_PORT"; then
@@ -235,7 +235,7 @@ start_mik() {
 
   for _ in $(seq 1 25); do
     curl -s -o /dev/null -m 2 "http://127.0.0.1:$MIK_PORT/" && {
-      echo "  ✔ MI-K 3D :$MIK_PORT"
+      echo "  ✔ MI-K 3D        :$MIK_PORT"
       return 0
     }
     sleep 1
@@ -262,7 +262,7 @@ start_vth() {
   [ -d "$VTH_DIR/node_modules" ] || { echo "  x VTH npm install required"; return 1; }
 
   if curl -s -o /dev/null -m 2 "http://127.0.0.1:$VTH_PORT/VTH/"; then
-    echo "  ✔ VTH :$VTH_PORT (endpoint responds)"
+    echo "  ✔ VTH vault      :$VTH_PORT (endpoint responds)"
     return 0
   fi
   if port_open "$VTH_PORT"; then
@@ -276,7 +276,7 @@ start_vth() {
 
   for _ in $(seq 1 25); do
     curl -s -o /dev/null -m 2 "http://127.0.0.1:$VTH_PORT/VTH/" && {
-      echo "  ✔ VTH :$VTH_PORT"
+      echo "  ✔ VTH vault      :$VTH_PORT"
       return 0
     }
     sleep 1
@@ -514,7 +514,9 @@ case "${1:-run}" in
     ( cd "$GW" && set -a && . ./.env && set +a && PORT=4000 exec node "$GW/server.js" ) &
     GPID=$!
     echo "  ✔ KSV gateway    :4000"
-    echo "  → AI http://localhost:5175   MI-K 3D http://localhost:5176   Vault http://localhost:$VTH_PORT/VTH/"
+    echo "  → AI         http://localhost:5175"
+    echo "  → MI-K 3D    http://localhost:$MIK_PORT"
+    echo "  → Vault      http://localhost:$VTH_PORT/VTH/"
     trap 'stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_db; kill $GPID 2>/dev/null; kill $LPID 2>/dev/null; wait 2>/dev/null; exit' INT TERM
     wait $LPID
     kill $GPID 2>/dev/null
