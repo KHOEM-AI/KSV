@@ -340,8 +340,7 @@ start_vth() {
 }
 
 # stop_cai also stops the KSV UI/API and MI-K, so every stop path covers them
-stop_cai() { [ -f "$CAI_SH" ] && bash "$CAI_SH" stop >/dev/null 2>&1; }
-  stop_kiui 2>/dev/null
+stop_cai() { [ -f "$CAI_SH" ] && bash "$CAI_SH" stop >/dev/null 2>&1; stop_kiui 2>/dev/null; return 0; }
 
 # ===== ai status =====
 svc() {
