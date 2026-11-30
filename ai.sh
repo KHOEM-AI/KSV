@@ -557,6 +557,7 @@ case "${1:-run}" in
     stop_gw
     start_iqai
     start_ki
+    start_kiui
     start_eit
     start_torch
     start_phone
@@ -564,7 +565,6 @@ case "${1:-run}" in
     start_db
     start_ksv
     start_mik
-    start_kiui
     start_vth
     start_eitweb
     bash "$LAUNCHER" run &
