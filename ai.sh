@@ -590,19 +590,27 @@ case "${1:-run}" in
   restart) stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; bash "$LAUNCHER" stop; exec bash "$0" run ;;
   run)
     stop_gw
-    start_iqai
-    start_ki
-    start_kiui
-    start_eit
-    start_torch
-    start_phone
-    start_cai
+    SECONDS=0
     start_db
-    start_ksv
-    start_mik
-    start_vth
-    start_kei
-    start_eitweb
+    LOGD="${TMPDIR:-$HOME}/.ai-start.$$"; mkdir -p "$LOGD"
+    BPIDS=(); ORDER=()
+    ai_bg() { local n="$1"; shift; ( "$@" ) >"$LOGD/$n.out" 2>&1 & BPIDS+=($!); ORDER+=("$n"); }
+    grp_ki() { start_ki; start_kiui; }
+    ai_bg iqai start_iqai
+    ai_bg ki grp_ki
+    ai_bg eit start_eit
+    ai_bg torch start_torch
+    ai_bg phone start_phone
+    ai_bg cai start_cai
+    ai_bg ksv start_ksv
+    ai_bg mik start_mik
+    ai_bg vth start_vth
+    ai_bg kei start_kei
+    ai_bg eitweb start_eitweb
+    for p in "${BPIDS[@]}"; do wait "$p"; done
+    for n in "${ORDER[@]}"; do cat "$LOGD/$n.out"; done
+    rm -rf "$LOGD"
+    echo "  ⏱ services started in ${SECONDS}s"
     bash "$LAUNCHER" run &
     LPID=$!
     for _ in $(seq 1 90); do
