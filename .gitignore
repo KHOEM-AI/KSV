@@ -5,3 +5,4 @@ gateway/node_modules/
 gateway/data/
 *.bak*
 *.backup
+state.json
