@@ -348,6 +348,7 @@ stop_kei() {
     kill "$(cat "$KEIPID")" 2>/dev/null || true
     rm -f "$KEIPID"
   fi
+  pkill -f "expo/bin/cli start --web --host localhost --port $KEI_PORT" 2>/dev/null
   return 0
 }
 start_kei() {
@@ -360,7 +361,7 @@ start_kei() {
     echo "  ✘ PORT CONFLICT: KEI web :$KEI_PORT"
     return 1
   fi
-  ( cd "$KEI_DIR" && CI=1 EXPO_NO_TELEMETRY=1 exec node node_modules/expo/bin/cli start --web --host localhost --port "$KEI_PORT" </dev/null >"$HOME/kei-web.log" 2>&1 ) &
+  ( cd "$KEI_DIR" && CI=1 EXPO_NO_TELEMETRY=1 exec node node_modules/expo/bin/cli start --host localhost --port "$KEI_PORT" --max-workers 2 </dev/null >"$HOME/kei-web.log" 2>&1 ) &
   echo $! > "$KEIPID"
   for _ in $(seq 1 40); do
     curl -s -o /dev/null -m 2 "http://127.0.0.1:$KEI_PORT/" && {
@@ -586,17 +587,18 @@ case "${1:-run}" in
   check)   ai_check ;;
   brand)   ai_brand "${2:-}" ;;
   audit)   ai_audit ;;
-  stop)    stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; bash "$LAUNCHER" stop ;;
+  stop)    stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; bash "$LAUNCHER" stop; command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock ;;
   restart) stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; bash "$LAUNCHER" stop; exec bash "$0" run ;;
   run)
     stop_gw
+    command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock # keep Android from freezing Termux in the background
     SECONDS=0
     start_db
     bash "$LAUNCHER" run &
     LPID=$!
     LOGD="${TMPDIR:-$HOME}/.ai-start.$$"; mkdir -p "$LOGD"
     BPIDS=(); ORDER=()
-    ai_bg() { local n="$1"; shift; ( t0=$SECONDS; "$@"; echo "      (${n}: $((SECONDS-t0))s)" ) >"$LOGD/$n.out" 2>&1 & BPIDS+=($!); ORDER+=("$n"); }
+    ai_bg() { local n="$1"; shift; case " ${AI_SKIP:-} " in *" $n "*) return 0;; esac; ( t0=$SECONDS; "$@"; echo "      (${n}: $((SECONDS-t0))s)" ) >"$LOGD/$n.out" 2>&1 & BPIDS+=($!); ORDER+=("$n"); }
     grp_ki() { start_ki; start_kiui; }
     ai_bg iqai start_iqai
     ai_bg ki grp_ki
@@ -626,7 +628,7 @@ case "${1:-run}" in
     echo "  → MI-K 3D    http://localhost:$MIK_PORT"
     echo "  → Vault      http://localhost:$VTH_PORT/VTH/"
     echo "  → KEI web    http://localhost:$KEI_PORT"
-    trap 'stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; kill $GPID 2>/dev/null; kill $LPID 2>/dev/null; wait 2>/dev/null; exit' INT TERM
+    trap 'stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; kill $GPID 2>/dev/null; kill $LPID 2>/dev/null; wait 2>/dev/null; termux-wake-unlock 2>/dev/null; exit' INT TERM
     wait $LPID
     kill $GPID 2>/dev/null
     stop_iqai
@@ -641,6 +643,7 @@ case "${1:-run}" in
     stop_kei
     stop_eitweb
     stop_db
+    termux-wake-unlock 2>/dev/null
     ;;
   *) echo "usage: ai [run|stop|restart|status|check|brand [--approve]|audit]"; exit 1 ;;
 esac
