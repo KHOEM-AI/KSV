@@ -592,9 +592,11 @@ case "${1:-run}" in
     stop_gw
     SECONDS=0
     start_db
+    bash "$LAUNCHER" run &
+    LPID=$!
     LOGD="${TMPDIR:-$HOME}/.ai-start.$$"; mkdir -p "$LOGD"
     BPIDS=(); ORDER=()
-    ai_bg() { local n="$1"; shift; ( "$@" ) >"$LOGD/$n.out" 2>&1 & BPIDS+=($!); ORDER+=("$n"); }
+    ai_bg() { local n="$1"; shift; ( t0=$SECONDS; "$@"; echo "      (${n}: $((SECONDS-t0))s)" ) >"$LOGD/$n.out" 2>&1 & BPIDS+=($!); ORDER+=("$n"); }
     grp_ki() { start_ki; start_kiui; }
     ai_bg iqai start_iqai
     ai_bg ki grp_ki
@@ -611,8 +613,6 @@ case "${1:-run}" in
     for n in "${ORDER[@]}"; do cat "$LOGD/$n.out"; done
     rm -rf "$LOGD"
     echo "  ⏱ services started in ${SECONDS}s"
-    bash "$LAUNCHER" run &
-    LPID=$!
     for _ in $(seq 1 90); do
       curl -fsS -o /dev/null -m 2 http://127.0.0.1:8787/api/status 2>/dev/null && break
       sleep 1
@@ -620,6 +620,7 @@ case "${1:-run}" in
     ( cd "$GW" && set -a && . ./.env && set +a && PORT=4000 exec node "$GW/server.js" ) &
     GPID=$!
     echo "  ✔ KSV gateway    :4000"
+    echo "  ⏱ all ready in ${SECONDS}s"
     echo "  → AI         http://localhost:5175"
     echo "  → KI UI      http://localhost:5179"
     echo "  → MI-K 3D    http://localhost:$MIK_PORT"
