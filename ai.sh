@@ -339,6 +339,40 @@ start_vth() {
   return 1
 }
 
+# KEI web (~/KEI/khoem-now, Expo web via Metro): UI :5182. Log: ~/kei-web.log
+KEI_DIR="${KEI_DIR:-$HOME/KEI/khoem-now}"
+KEI_PORT="${KEI_PORT:-5182}"
+KEIPID="$HOME/.kei-web.pid"
+stop_kei() {
+  if [ -f "$KEIPID" ]; then
+    kill "$(cat "$KEIPID")" 2>/dev/null || true
+    rm -f "$KEIPID"
+  fi
+  return 0
+}
+start_kei() {
+  [ -d "$KEI_DIR/node_modules" ] || { echo "  x KEI npm install required"; return 1; }
+  if curl -s -o /dev/null -m 2 "http://127.0.0.1:$KEI_PORT/"; then
+    echo "  ✔ KEI web        :$KEI_PORT (endpoint responds)"
+    return 0
+  fi
+  if port_open "$KEI_PORT"; then
+    echo "  ✘ PORT CONFLICT: KEI web :$KEI_PORT"
+    return 1
+  fi
+  ( cd "$KEI_DIR" && CI=1 EXPO_NO_TELEMETRY=1 exec node node_modules/expo/bin/cli start --web --host localhost --port "$KEI_PORT" </dev/null >"$HOME/kei-web.log" 2>&1 ) &
+  echo $! > "$KEIPID"
+  for _ in $(seq 1 40); do
+    curl -s -o /dev/null -m 2 "http://127.0.0.1:$KEI_PORT/" && {
+      echo "  ✔ KEI web        :$KEI_PORT"
+      return 0
+    }
+    sleep 1
+  done
+  echo "  ✘ KEI web not ready (~/kei-web.log)"
+  return 1
+}
+
 # stop_cai also stops the KSV UI/API and MI-K, so every stop path covers them
 stop_cai() { [ -f "$CAI_SH" ] && bash "$CAI_SH" stop >/dev/null 2>&1; stop_kiui 2>/dev/null; return 0; }
 
@@ -367,6 +401,7 @@ ai_status() {
   svc "KI UI" "$KIUI_PORT"
   svc "MI-K 3D" 5176
   svc "VTH vault" "$VTH_PORT" /VTH/
+  svc "KEI web" "$KEI_PORT"
   svc "EI-T web" "$EITWEB_PORT" /index.html
   svc "KHOEM_AI API" 8790
   svc "CIDC API" 8800
@@ -433,6 +468,7 @@ ai_check() {
   CK_OPT=1 cchk "IQ-AI sound page"    200 http://127.0.0.1:8799/ui
   cchk "VTH /ki-api files"            200 http://127.0.0.1:$VTH_PORT/ki-api/v1/files
   CK_OPT=1 cchk "VTH manifest.json"   200 http://127.0.0.1:$VTH_PORT/VTH/manifest.json
+  CK_OPT=1 cchk "KEI web page"        200 http://127.0.0.1:$KEI_PORT/
   echo "Other services:"
   cchk "KHOEM_AI health"              200 http://127.0.0.1:8790/health
   cchk "AI backend status"            200 http://127.0.0.1:8787/api/status
@@ -550,8 +586,8 @@ case "${1:-run}" in
   check)   ai_check ;;
   brand)   ai_brand "${2:-}" ;;
   audit)   ai_audit ;;
-  stop)    stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_eitweb; stop_db; bash "$LAUNCHER" stop ;;
-  restart) stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_eitweb; stop_db; bash "$LAUNCHER" stop; exec bash "$0" run ;;
+  stop)    stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; bash "$LAUNCHER" stop ;;
+  restart) stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; bash "$LAUNCHER" stop; exec bash "$0" run ;;
   run)
     stop_gw
     start_iqai
@@ -565,6 +601,7 @@ case "${1:-run}" in
     start_ksv
     start_mik
     start_vth
+    start_kei
     start_eitweb
     bash "$LAUNCHER" run &
     LPID=$!
@@ -579,7 +616,8 @@ case "${1:-run}" in
     echo "  → KI UI      http://localhost:5179"
     echo "  → MI-K 3D    http://localhost:$MIK_PORT"
     echo "  → Vault      http://localhost:$VTH_PORT/VTH/"
-    trap 'stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_eitweb; stop_db; kill $GPID 2>/dev/null; kill $LPID 2>/dev/null; wait 2>/dev/null; exit' INT TERM
+    echo "  → KEI web    http://localhost:$KEI_PORT"
+    trap 'stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; kill $GPID 2>/dev/null; kill $LPID 2>/dev/null; wait 2>/dev/null; exit' INT TERM
     wait $LPID
     kill $GPID 2>/dev/null
     stop_iqai
@@ -591,6 +629,7 @@ case "${1:-run}" in
     stop_ksv
     stop_mik
     stop_vth
+    stop_kei
     stop_eitweb
     stop_db
     ;;
