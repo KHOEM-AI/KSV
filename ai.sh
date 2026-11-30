@@ -273,6 +273,33 @@ start_eitweb() {
   done
   echo "  ✘ EI-T web not ready (~/eit-web.log)"
 }
+# KI UI (~/KI/ui): React dashboard UI :5179. Log: ~/ki-ui.log
+KIUI_PID="$HOME/.ki-ui.pid"
+KIUI_PORT="${KIUI_PORT:-5179}"
+stop_kiui() {
+  [ -f "$KIUI_PID" ] && kill "$(cat "$KIUI_PID")" 2>/dev/null
+  rm -f "$KIUI_PID"
+  pkill -f "$HOME/KI/ui/node_modules/vite" 2>/dev/null
+}
+start_kiui() {
+  local d="$HOME/KI/ui"
+  [ -f "$d/node_modules/vite/bin/vite.js" ] || { echo "  x KI UI: run 'cd ~/KI/ui && npm install'"; return; }
+  if curl -s -o /dev/null -m 2 "http://127.0.0.1:$KIUI_PORT/"; then
+    echo "  ✔ KI UI          :$KIUI_PORT (endpoint responds)"; return
+  fi
+  if port_open "$KIUI_PORT"; then
+    echo "  ✘ PORT CONFLICT: KI UI :$KIUI_PORT"; return
+  fi
+  ( cd "$d" && exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --port "$KIUI_PORT" --strictPort >"$HOME/ki-ui.log" 2>&1 ) &
+  echo $! > "$KIUI_PID"
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 1
+    curl -s -o /dev/null -m 2 "http://127.0.0.1:$KIUI_PORT/" && { echo "  ✔ KI UI          :$KIUI_PORT"; return; }
+  done
+  echo "  ✘ KI UI not ready (~/ki-ui.log)"
+}
+
 # VTH vault (~/VTH/khoem-now): UI :5177 at /VTH/ (proxies /ki-api to KI :5001). Log: ~/vth.log
 VTH_DIR="${VTH_DIR:-$HOME/VTH/khoem-now}"
 VTH_PORT="${VTH_PORT:-5177}"
@@ -314,6 +341,7 @@ start_vth() {
 
 # stop_cai also stops the KSV UI/API and MI-K, so every stop path covers them
 stop_cai() { [ -f "$CAI_SH" ] && bash "$CAI_SH" stop >/dev/null 2>&1; }
+  stop_kiui 2>/dev/null
 
 # ===== ai status =====
 svc() {
@@ -337,6 +365,7 @@ ai_status() {
   svc "KSV API" 3000
   svc "FerretDB debug" 8088 /debug/readyz
   svc "KSV UI" 5173
+  svc "KI UI" "$KIUI_PORT"
   svc "MI-K 3D" 5176
   svc "VTH vault" "$VTH_PORT" /VTH/
   svc "EI-T web" "$EITWEB_PORT" /index.html
@@ -535,6 +564,7 @@ case "${1:-run}" in
     start_db
     start_ksv
     start_mik
+    start_kiui
     start_vth
     start_eitweb
     bash "$LAUNCHER" run &
@@ -547,6 +577,7 @@ case "${1:-run}" in
     GPID=$!
     echo "  ✔ KSV gateway    :4000"
     echo "  → AI         http://localhost:5175"
+    echo "  → KI UI      http://localhost:5179"
     echo "  → MI-K 3D    http://localhost:$MIK_PORT"
     echo "  → Vault      http://localhost:$VTH_PORT/VTH/"
     trap 'stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_eitweb; stop_db; kill $GPID 2>/dev/null; kill $LPID 2>/dev/null; wait 2>/dev/null; exit' INT TERM
