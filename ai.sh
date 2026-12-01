@@ -37,7 +37,7 @@ start_iqai() {
 }
 
 KIPID="$HOME/.ki-api.pid"
-stop_ki() { [ -f "$KIPID" ] && kill "$(cat "$KIPID")" 2>/dev/null; rm -f "$KIPID"; pkill -f "$HOME/KI/" 2>/dev/null; }
+stop_ki() { [ -f "$KIPID" ] && kill "$(cat "$KIPID")" 2>/dev/null; rm -f "$KIPID"; pkill -f "node $HOME/KI/src/server.mjs" 2>/dev/null; }
 start_ki() {
   stop_ki
   [ -f "$HOME/KI/src/server.mjs" ] || { echo "  x KI API: ~/KI/src/server.mjs not found"; return; }
@@ -279,7 +279,7 @@ KIUI_PORT="${KIUI_PORT:-5179}"
 stop_kiui() {
   [ -f "$KIUI_PID" ] && kill "$(cat "$KIUI_PID")" 2>/dev/null
   rm -f "$KIUI_PID"
-  pkill -f "$HOME/KI/ui/node_modules/vite" 2>/dev/null
+  pkill -f "vite.js --host 127.0.0.1 --port $KIUI_PORT" 2>/dev/null
 }
 start_kiui() {
   local d="$HOME/KI/ui"
@@ -588,8 +588,8 @@ case "${1:-run}" in
   check)   ai_check ;;
   brand)   ai_brand "${2:-}" ;;
   audit)   ai_audit ;;
-  stop)    stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; bash "$LAUNCHER" stop; command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock ;;
-  restart) stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; bash "$LAUNCHER" stop; exec bash "$0" run ;;
+  stop)    stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_kiui; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; bash "$LAUNCHER" stop; command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock ;;
+  restart) stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_kiui; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; bash "$LAUNCHER" stop; exec bash "$0" run ;;
   run)
     stop_gw
     command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock # keep Android from freezing Termux in the background
@@ -629,8 +629,10 @@ case "${1:-run}" in
     echo "  → MI-K 3D    http://localhost:$MIK_PORT"
     echo "  → Vault      http://localhost:$VTH_PORT/VTH/"
     echo "  → KEI web    http://localhost:$KEI_PORT"
-    trap 'stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; kill $GPID 2>/dev/null; kill $LPID 2>/dev/null; wait 2>/dev/null; termux-wake-unlock 2>/dev/null; exit' INT TERM
+    trap 'echo "$(date) stopped by signal" >> "$HOME/ai-exit.log"; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_kiui; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; kill $GPID 2>/dev/null; kill $LPID 2>/dev/null; wait 2>/dev/null; termux-wake-unlock 2>/dev/null; exit' INT TERM
     wait $LPID
+    rc=$?
+    echo "$(date) KHOEM_AI launcher exited rc=$rc" >> "$HOME/ai-exit.log"
     kill $GPID 2>/dev/null
     stop_iqai
     stop_ki
