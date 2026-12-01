@@ -463,6 +463,7 @@ ai_check() {
   cchk "MI-K /ki registry/apis (blk)" 403 http://127.0.0.1:5176/ki/api/registry/apis
   cchk "CAI /ki scans"                200 http://127.0.0.1:5180/ki/api/scans
   cchk "CAI /ki colors (blocked)"     403 http://127.0.0.1:5180/ki/api/colors
+  cchk "KSV /ki colors"               200 http://127.0.0.1:5173/ki/api/colors
   cchk "CAI share health"             200 http://127.0.0.1:5181/health
   cchk "VTH vault UI"                 200 http://127.0.0.1:$VTH_PORT/VTH/
   cchk "EI-T web page"                200 http://127.0.0.1:$EITWEB_PORT/index.html
