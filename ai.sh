@@ -348,7 +348,7 @@ stop_kei() {
     kill "$(cat "$KEIPID")" 2>/dev/null || true
     rm -f "$KEIPID"
   fi
-  pkill -f "expo/bin/cli start --web --host localhost --port $KEI_PORT" 2>/dev/null
+  pkill -f "expo/bin/cli start --host localhost --port $KEI_PORT" 2>/dev/null
   return 0
 }
 start_kei() {
