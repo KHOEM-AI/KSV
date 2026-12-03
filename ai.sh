@@ -293,7 +293,7 @@ start_kiui() {
   ( cd "$d" && exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --port "$KIUI_PORT" --strictPort >"$HOME/ki-ui.log" 2>&1 ) &
   echo $! > "$KIUI_PID"
   local i
-  for i in 1 2 3 4 5 6 7 8 9 10; do
+  for i in $(seq 1 40); do
     sleep 1
     curl -s -o /dev/null -m 2 "http://127.0.0.1:$KIUI_PORT/" && { echo "  ✔ KI UI          :$KIUI_PORT"; return; }
   done
