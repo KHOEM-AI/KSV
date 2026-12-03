@@ -6,3 +6,5 @@ gateway/data/
 *.bak*
 *.backup
 state.json
+
+*.backup-*
