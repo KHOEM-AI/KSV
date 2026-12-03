@@ -37,13 +37,73 @@ start_iqai() {
 }
 
 KIPID="$HOME/.ki-api.pid"
-stop_ki() { [ -f "$KIPID" ] && kill "$(cat "$KIPID")" 2>/dev/null; rm -f "$KIPID"; pkill -f "node $HOME/KI/src/server.mjs" 2>/dev/null; }
+stop_ki() {
+  if [ -f "$KIPID" ]; then
+    local pid cmd
+    pid="$(cat "$KIPID" 2>/dev/null)"
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
+      case "$cmd" in
+        *"$HOME/KI/src/server.mjs"*) kill "$pid" 2>/dev/null || true ;;
+      esac
+    fi
+    rm -f "$KIPID"
+  fi
+}
 start_ki() {
-  stop_ki
-  [ -f "$HOME/KI/src/server.mjs" ] || { echo "  x KI API: ~/KI/src/server.mjs not found"; return; }
+  local url="http://127.0.0.1:5001/api/healthz"
+  local pid=""
+
+  # Reuse a healthy KI API; never restart a working service.
+  if curl -fsS -o /dev/null -m 2 "$url" 2>/dev/null; then
+    echo "  ✔ KI API         :5001 (already healthy)"
+    return 0
+  fi
+
+  [ -f "$HOME/KI/src/server.mjs" ] || {
+    echo "  x KI API: ~/KI/src/server.mjs not found"
+    return 1
+  }
+
+  # Do not overwrite or kill an unmanaged process using port 5001.
+  if port_open 5001; then
+    echo "  x KI API port conflict: :5001 is occupied but health check failed"
+    return 1
+  fi
+
+  # Remove only a stale PID file; do not kill unrelated processes.
+  if [ -f "$KIPID" ]; then
+    pid="$(cat "$KIPID" 2>/dev/null)"
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      echo "  x KI API PID $pid is alive but health check failed"
+      echo "    inspect ~/ki-api.log before restarting"
+      return 1
+    fi
+    rm -f "$KIPID"
+  fi
+
   ( cd "$HOME/KI" && PORT=5001 exec node "$HOME/KI/src/server.mjs" >"$HOME/ki-api.log" 2>&1 ) &
-  echo $! > "$KIPID"
-  echo "  ✔ KI API         :5001"
+  pid=$!
+  echo "$pid" > "$KIPID"
+
+  for _ in $(seq 1 20); do
+    if curl -fsS -o /dev/null -m 2 "$url" 2>/dev/null; then
+      echo "  ✔ KI API         :5001 (health check passed)"
+      return 0
+    fi
+
+    if ! kill -0 "$pid" 2>/dev/null; then
+      break
+    fi
+    sleep 1
+  done
+
+  echo "  x KI API failed to become healthy"
+  echo "    log: ~/ki-api.log"
+  tail -n 30 "$HOME/ki-api.log" 2>/dev/null
+  kill "$pid" 2>/dev/null || true
+  rm -f "$KIPID"
+  return 1
 }
 EIPID="$HOME/.ei-t.pid"
 stop_eit() { [ -f "$EIPID" ] && kill "$(cat "$EIPID")" 2>/dev/null; rm -f "$EIPID"; }
@@ -277,27 +337,40 @@ start_eitweb() {
 KIUI_PID="$HOME/.ki-ui.pid"
 KIUI_PORT="${KIUI_PORT:-5179}"
 stop_kiui() {
-  [ -f "$KIUI_PID" ] && kill "$(cat "$KIUI_PID")" 2>/dev/null
-  rm -f "$KIUI_PID"
-  pkill -f "vite.js --host 127.0.0.1 --port $KIUI_PORT" 2>/dev/null
+  if [ -f "$KIUI_PID" ]; then
+    local pid cmd
+    pid="$(cat "$KIUI_PID" 2>/dev/null)"
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
+      case "$cmd" in
+        *"vite/bin/vite.js"*"--port $KIUI_PORT"*)
+          kill "$pid" 2>/dev/null || true
+          ;;
+      esac
+    fi
+    rm -f "$KIUI_PID"
+  fi
 }
 start_kiui() {
   local d="$HOME/KI/ui"
-  [ -f "$d/node_modules/vite/bin/vite.js" ] || { echo "  x KI UI: run 'cd ~/KI/ui && npm install'"; return; }
-  if curl -s -o /dev/null -m 2 "http://127.0.0.1:$KIUI_PORT/"; then
-    echo "  ✔ KI UI          :$KIUI_PORT (endpoint responds)"; return
+  [ -f "$d/node_modules/vite/bin/vite.js" ] || { echo "  x KI UI: run 'cd ~/KI/ui && npm install'"; return 1; }
+  if curl -fsS -o /dev/null -m 2 "http://127.0.0.1:$KIUI_PORT/"; then
+    echo "  ✔ KI UI          :$KIUI_PORT (endpoint responds)"
+    return 0
   fi
   if port_open "$KIUI_PORT"; then
-    echo "  ✘ PORT CONFLICT: KI UI :$KIUI_PORT"; return
+    echo "  ✘ PORT CONFLICT: KI UI :$KIUI_PORT"
+    return 1
   fi
-  ( cd "$d" && exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --port "$KIUI_PORT" --strictPort >"$HOME/ki-ui.log" 2>&1 ) &
+  ( cd "$d" && exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --port "$KIUI_PORT" --strictPort </dev/null >"$HOME/ki-ui.log" 2>&1 ) &
   echo $! > "$KIUI_PID"
   local i
   for i in $(seq 1 40); do
     sleep 1
-    curl -s -o /dev/null -m 2 "http://127.0.0.1:$KIUI_PORT/" && { echo "  ✔ KI UI          :$KIUI_PORT"; return; }
+    curl -fsS -o /dev/null -m 2 "http://127.0.0.1:$KIUI_PORT/" && { echo "  ✔ KI UI          :$KIUI_PORT"; return 0; }
   done
   echo "  ✘ KI UI not ready (~/ki-ui.log)"
+  return 1
 }
 
 # VTH vault (~/VTH/khoem-now): UI :5177 at /VTH/ (proxies /ki-api to KI :5001). Log: ~/vth.log
@@ -375,28 +448,34 @@ start_kei() {
 }
 
 # stop_cai also stops the KSV UI/API and MI-K, so every stop path covers them
-stop_cai() { [ -f "$CAI_SH" ] && bash "$CAI_SH" stop >/dev/null 2>&1; stop_kiui 2>/dev/null; return 0; }
+stop_cai() { [ -f "$CAI_SH" ] && bash "$CAI_SH" stop >/dev/null 2>&1; return 0; }
 
 # ===== ai status =====
 svc() {
-  local code
-  code=$(curl -s -m 3 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$2${3:-/}" 2>/dev/null)
+  local name="$1" port="$2" path="${3:-/}" expected="${4:-200}" code
+  code=$(curl -s -m 3 -o /dev/null -w '%{http_code}' \
+    "http://127.0.0.1:$port$path" 2>/dev/null)
+
   if [ "$code" = "000" ] || [ -z "$code" ]; then
-    printf '  ✘ %-14s :%-5s not running\n' "$1" "$2"
+    printf '  ✘ %-14s :%-5s not running\n' "$name" "$port"
+  elif [ "$code" = "$expected" ]; then
+    printf '  ✔ %-14s :%-5s HTTP %s\n' "$name" "$port" "$code"
   else
-    printf '  ✔ %-14s :%-5s HTTP %s\n' "$1" "$2" "$code"
+    printf '  ⚠ %-14s :%-5s HTTP %s (expected %s)\n' \
+      "$name" "$port" "$code" "$expected"
   fi
 }
+
 ai_status() {
   echo "services:"
-  svc "IQ-AI media" 8799
-  svc "KI API" 5001
+  svc "IQ-AI media" 8799 /api/v1/health
+  svc "KI API" 5001 /api/healthz
   svc "EI-T API" 3100 /health
   svc "phone torch" 9300
   svc "phone bridge" 9301
   svc "CAI scan" 5180 /cai-scan.html
-  svc "CAI share" 5181
-  svc "KSV API" 3000
+  svc "CAI share" 5181 /health
+  svc "KSV API" 3000 /api/health
   svc "FerretDB debug" 8088 /debug/readyz
   svc "KSV UI" 5173
   svc "KI UI" "$KIUI_PORT"
@@ -404,18 +483,20 @@ ai_status() {
   svc "VTH vault" "$VTH_PORT" /VTH/
   svc "KEI web" "$KEI_PORT"
   svc "EI-T web" "$EITWEB_PORT" /index.html
-  svc "KHOEM_AI API" 8790
-  svc "CIDC API" 8800
+  svc "KHOEM_AI API" 8790 /health
+  svc "CIDC API" 8800 /api/cidc/health
   svc "CIDC UI" 5190
-  svc "AI backend" 8787 /api/status
-  svc "KSV gateway" 4000
+  svc "AI backend" 8787 /api/health
+  svc "KSV gateway" 4000 /api 200
   svc "AI UI" 5175
+
   echo "code (branch @ commit, uncommitted files):"
   local d
   for d in "$HOME/IQ-AI" "$HOME/ai-project/AI" "$HOME/KSV" "$HOME/MI-K-VISION-3D"; do
     if git -C "$d" rev-parse --git-dir >/dev/null 2>&1; then
       printf '  %-22s %s @ %s, %s uncommitted\n' "~/${d#"$HOME"/}" \
-        "$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)" "$(git -C "$d" log -1 --format=%h 2>/dev/null)" \
+        "$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)" \
+        "$(git -C "$d" log -1 --format=%h 2>/dev/null)" \
         "$(git -C "$d" status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
     fi
   done
@@ -474,6 +555,7 @@ ai_check() {
   echo "Other services:"
   cchk "KHOEM_AI health"              200 http://127.0.0.1:8790/health
   cchk "AI backend status"            200 http://127.0.0.1:8787/api/status
+  cchk "AI UI page"                   200 http://127.0.0.1:5175/
   cchk "EI-T health"                  200 http://127.0.0.1:3100/health
   cchk "KSV gateway (needs token)"    401 http://127.0.0.1:4000/api/chat
   cchk "CIDC health"                  200 http://127.0.0.1:8800/api/cidc/health
@@ -600,7 +682,10 @@ case "${1:-run}" in
     LOGD="${TMPDIR:-$HOME}/.ai-start.$$"; mkdir -p "$LOGD"
     BPIDS=(); ORDER=()
     ai_bg() { local n="$1"; shift; case " ${AI_SKIP:-} " in *" $n "*) return 0;; esac; ( t0=$SECONDS; "$@"; echo "      (${n}: $((SECONDS-t0))s)" ) >"$LOGD/$n.out" 2>&1 & BPIDS+=($!); ORDER+=("$n"); }
-    grp_ki() { start_ki; start_kiui; }
+    grp_ki() {
+      start_ki || return 1
+      start_kiui || return 1
+    }
     ai_bg iqai start_iqai
     ai_bg ki grp_ki
     ai_bg eit start_eit
@@ -616,14 +701,41 @@ case "${1:-run}" in
     for n in "${ORDER[@]}"; do cat "$LOGD/$n.out"; done
     rm -rf "$LOGD"
     echo "  ⏱ services started in ${SECONDS}s"
+    # Verify both AI services started by the KHOEM_AI launcher.
+    AI_API_READY=0
+    AI_UI_READY=0
     for _ in $(seq 1 90); do
-      curl -fsS -o /dev/null -m 2 http://127.0.0.1:8787/api/status 2>/dev/null && break
+      if [ "$AI_API_READY" = 0 ] &&
+         curl -fsS -o /dev/null -m 2 http://127.0.0.1:8787/api/status 2>/dev/null; then
+        AI_API_READY=1
+        echo "  ✔ AI backend     :8787"
+      fi
+
+      if [ "$AI_UI_READY" = 0 ] &&
+         curl -fsS -o /dev/null -m 2 http://127.0.0.1:5175/ 2>/dev/null; then
+        AI_UI_READY=1
+        echo "  ✔ AI UI          :5175"
+      fi
+
+      [ "$AI_API_READY" = 1 ] && [ "$AI_UI_READY" = 1 ] && break
       sleep 1
     done
+
+    if [ "$AI_API_READY" != 1 ] || [ "$AI_UI_READY" != 1 ]; then
+      echo "  ✘ AI services are not fully ready:"
+      [ "$AI_API_READY" = 1 ] || echo "    - AI backend :8787 (log: ~/ai-server.log)"
+      [ "$AI_UI_READY" = 1 ] || echo "    - AI UI :5175 (log: ~/ai-ui.log)"
+    fi
     ( cd "$GW" && set -a && . ./.env && set +a && PORT=4000 exec node "$GW/server.js" ) &
     GPID=$!
     echo "  ✔ KSV gateway    :4000"
-    echo "  ⏱ all ready in ${SECONDS}s"
+    if [ "$AI_API_READY" = 1 ] && [ "$AI_UI_READY" = 1 ]; then
+      echo "  ✔ AI services ready (backend + UI)"
+      echo "  ⏱ all ready in ${SECONDS}s"
+    else
+      echo "  ⚠ PARTIAL READY: AI backend/UI needs attention"
+      echo "  ⏱ startup completed with warnings in ${SECONDS}s"
+    fi
     echo "  → AI         http://localhost:5175"
     echo "  → KI UI      http://localhost:5179"
     echo "  → MI-K 3D    http://localhost:$MIK_PORT"
