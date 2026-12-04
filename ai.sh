@@ -304,6 +304,53 @@ start_mik() {
   return 1
 }
 
+# MI-K creative server (:8788, ~/MI-K-VISION-3D, npm run creative:server). Log: ~/mik-creative.log
+# The server itself listens on all interfaces with CORS * and no auth, so it is started with a small preload
+# (~/.mik-local.cjs) that forces it to bind 127.0.0.1 only. Never a reason to stop the other services.
+MIKC_PORT="${MIKC_PORT:-8788}"
+MIKCPID="$HOME/.mik-creative.pid"
+stop_mikc() {
+  if [ -f "$MIKCPID" ]; then
+    kill "$(cat "$MIKCPID")" 2>/dev/null || true
+    rm -f "$MIKCPID"
+  fi
+  pkill -f "server/creative.mjs" 2>/dev/null
+  return 0
+}
+start_mikc() {
+  [ -f "$MIK_DIR/server/creative.mjs" ] || { echo "  x MI-K creative: $MIK_DIR/server/creative.mjs not found"; return 0; }
+  [ -d "$MIK_DIR/node_modules" ] || { echo "  x MI-K creative: npm install required"; return 0; }
+  if curl -s -o /dev/null -m 2 "http://127.0.0.1:$MIKC_PORT/health"; then
+    echo "  ✔ MI-K creative  :$MIKC_PORT (endpoint responds)"
+    return 0
+  fi
+  if port_open "$MIKC_PORT"; then
+    echo "  ✘ PORT CONFLICT: MI-K creative :$MIKC_PORT"
+    return 0
+  fi
+  cat > "$HOME/.mik-local.cjs" <<'JS'
+const net = require("net");
+const orig = net.Server.prototype.listen;
+net.Server.prototype.listen = function (...a) {
+  if (a[0] && typeof a[0] === "object") a[0] = { ...a[0], host: "127.0.0.1" };
+  else if (typeof a[1] === "string") a[1] = "127.0.0.1";
+  else a.splice(1, 0, "127.0.0.1");
+  return orig.apply(this, a);
+};
+JS
+  ( cd "$MIK_DIR" && PORT="$MIKC_PORT" NODE_OPTIONS="--require $HOME/.mik-local.cjs" exec npm run creative:server </dev/null >"$HOME/mik-creative.log" 2>&1 ) &
+  echo $! > "$MIKCPID"
+  for _ in $(seq 1 20); do
+    curl -s -o /dev/null -m 2 "http://127.0.0.1:$MIKC_PORT/health" && {
+      echo "  ✔ MI-K creative  :$MIKC_PORT"
+      return 0
+    }
+    sleep 1
+  done
+  echo "  ✘ MI-K creative not ready (~/mik-creative.log)"
+  return 0
+}
+
 CAI_SH="$HOME/CAI/ai.sh"
 start_cai() { [ -f "$CAI_SH" ] && bash "$CAI_SH" start; }
 # EI-T web calculator (~/EI-T/web, static files): :5178. Log: ~/eit-web.log
@@ -480,6 +527,7 @@ ai_status() {
   svc "KSV UI" 5173
   svc "KI UI" "$KIUI_PORT"
   svc "MI-K 3D" 5176
+  svc "MI-K creative" "$MIKC_PORT" /health
   svc "VTH vault" "$VTH_PORT" /VTH/
   svc "KEI web" "$KEI_PORT"
   svc "EI-T web" "$EITWEB_PORT" /index.html
@@ -670,8 +718,8 @@ case "${1:-run}" in
   check)   ai_check ;;
   brand)   ai_brand "${2:-}" ;;
   audit)   ai_audit ;;
-  stop)    stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_kiui; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; bash "$LAUNCHER" stop; command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock ;;
-  restart) stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_kiui; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; bash "$LAUNCHER" stop; exec bash "$0" run ;;
+  stop)    stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_kiui; stop_ksv; stop_mik; stop_mikc; stop_vth; stop_kei; stop_eitweb; stop_db; bash "$LAUNCHER" stop; command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock ;;
+  restart) stop_gw; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_kiui; stop_ksv; stop_mik; stop_mikc; stop_vth; stop_kei; stop_eitweb; stop_db; bash "$LAUNCHER" stop; exec bash "$0" run ;;
   run)
     stop_gw
     command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock # keep Android from freezing Termux in the background
@@ -694,6 +742,7 @@ case "${1:-run}" in
     ai_bg cai start_cai
     ai_bg ksv start_ksv
     ai_bg mik start_mik
+    ai_bg mikc start_mikc
     ai_bg vth start_vth
     ai_bg kei start_kei
     ai_bg eitweb start_eitweb
@@ -741,7 +790,7 @@ case "${1:-run}" in
     echo "  → MI-K 3D    http://localhost:$MIK_PORT"
     echo "  → Vault      http://localhost:$VTH_PORT/VTH/"
     echo "  → KEI web    http://localhost:$KEI_PORT"
-    trap 'echo "$(date) stopped by signal" >> "$HOME/ai-exit.log"; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_kiui; stop_ksv; stop_mik; stop_vth; stop_kei; stop_eitweb; stop_db; kill $GPID 2>/dev/null; kill $LPID 2>/dev/null; wait 2>/dev/null; termux-wake-unlock 2>/dev/null; exit' INT TERM
+    trap 'echo "$(date) stopped by signal" >> "$HOME/ai-exit.log"; stop_iqai; stop_ki; stop_eit; stop_torch; stop_phone; stop_cai; stop_kiui; stop_ksv; stop_mik; stop_mikc; stop_vth; stop_kei; stop_eitweb; stop_db; kill $GPID 2>/dev/null; kill $LPID 2>/dev/null; wait 2>/dev/null; termux-wake-unlock 2>/dev/null; exit' INT TERM
     wait $LPID
     rc=$?
     echo "$(date) KHOEM_AI launcher exited rc=$rc" >> "$HOME/ai-exit.log"
@@ -754,6 +803,7 @@ case "${1:-run}" in
     stop_cai
     stop_ksv
     stop_mik
+    stop_mikc
     stop_vth
     stop_kei
     stop_eitweb
