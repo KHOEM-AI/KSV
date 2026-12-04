@@ -8,3 +8,6 @@ gateway/data/
 state.json
 
 *.backup-*
+
+# temporary files Vite writes while it loads vite.config
+vite.config.*.timestamp-*
