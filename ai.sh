@@ -471,8 +471,8 @@ ai_status() {
   svc "IQ-AI media" 8799 /api/v1/health
   svc "KI API" 5001 /api/healthz
   svc "EI-T API" 3100 /health
-  svc "phone torch" 9300
-  svc "phone bridge" 9301
+  svc "phone torch" 9300 / 404
+  svc "phone bridge" 9301 / 404
   svc "CAI scan" 5180 /cai-scan.html
   svc "CAI share" 5181 /health
   svc "KSV API" 3000 /api/health
