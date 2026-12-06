@@ -16,9 +16,23 @@ stop_gw() { pkill -f "$GW/server.js" 2>/dev/null; }
 
 IQPID="$HOME/.iqai.pid"
 stop_iqai() {
-  [ -f "$IQPID" ] && kill "$(cat "$IQPID")" 2>/dev/null
-  rm -f "$IQPID"
-  pkill -f "node --env-file=.env src/server/server.mjs" 2>/dev/null
+  if [ -f "$IQPID" ]; then
+    local pid cmd
+    pid="$(cat "$IQPID" 2>/dev/null)"
+
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
+
+      case "$cmd" in
+        *"$HOME/IQ-AI/src/server/server.mjs"*)
+          kill "$pid" 2>/dev/null || true
+          ;;
+      esac
+    fi
+
+    rm -f "$IQPID"
+  fi
+
   return 0
 }
 start_iqai() {
@@ -794,6 +808,12 @@ case "${1:-run}" in
     wait $LPID
     rc=$?
     echo "$(date) KHOEM_AI launcher exited rc=$rc" >> "$HOME/ai-exit.log"
+    if [ "$rc" = 137 ]; then
+      echo "  ⚠ KHOEM_AI launcher was killed (SIGKILL, rc=137) from outside. Other services left running: ai status. Stop all: ai stop"
+      echo "$(date) rc=137: other services left running" >> "$HOME/ai-exit.log"
+      wait $GPID
+      exit 0
+    fi
     kill $GPID 2>/dev/null
     stop_iqai
     stop_ki
