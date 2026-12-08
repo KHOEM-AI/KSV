@@ -40,7 +40,7 @@ start_iqai() {
   TF="$HOME/.iqai-token"
   if [ ! -s "$TF" ]; then head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$TF"; chmod 600 "$TF"; fi
   export IQAI_TOKEN="$(cat "$TF")"
-  ( cd "$HOME/IQ-AI" && PORT=8799 exec node --env-file=.env src/server/server.mjs >"$HOME/iqai.log" 2>&1 ) &
+  ( cd "$HOME/IQ-AI" && PORT=8799 exec node --env-file=.env "$HOME/IQ-AI/src/server/server.mjs" >"$HOME/iqai.log" 2>&1 ) &
   echo $! > "$IQPID"
   local up=0
   for _ in $(seq 1 20); do
@@ -282,7 +282,7 @@ start_db() {
 }
 
 # MI-K 3D studio (~/MI-K-VISION-3D): UI :5176 (never 5173). Log: ~/mik-3d.log
-MIK_DIR="${MIK_DIR:-$HOME/MI-K-VISION-3D}"
+MIK_DIR="${MIK_DIR:-$HOME/MI-K}"
 MIK_PORT="${MIK_PORT:-5176}"
 MIKPID="$HOME/.mik-3d.pid"
 stop_mik() {
@@ -554,7 +554,7 @@ ai_status() {
 
   echo "code (branch @ commit, uncommitted files):"
   local d
-  for d in "$HOME/IQ-AI" "$HOME/ai-project/AI" "$HOME/KSV" "$HOME/MI-K-VISION-3D"; do
+  for d in "$HOME/IQ-AI" "$HOME/ai-project/AI" "$HOME/KSV" "$HOME/MI-K"; do
     if git -C "$d" rev-parse --git-dir >/dev/null 2>&1; then
       printf '  %-22s %s @ %s, %s uncommitted\n' "~/${d#"$HOME"/}" \
         "$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)" \
@@ -682,7 +682,7 @@ au_has()  { grep -q -- "$2" "$1" 2>/dev/null; }
 au_file() { [ -f "$1" ]; }
 au_http() { local code; code=$(curl -s -m 4 -o /dev/null -w '%{http_code}' ${3:+-X "$3"} -H "Authorization: Bearer $(cat "$HOME/.iqai-token" 2>/dev/null)" "http://127.0.0.1:8799$1" 2>/dev/null); [ "$code" = "$2" ]; }
 ai_audit() {
-  local IQ="$HOME/IQ-AI" UI="$HOME/ai-project/AI" KSV="$HOME/KSV" MIK="$HOME/MI-K-VISION-3D" d up
+  local IQ="$HOME/IQ-AI" UI="$HOME/ai-project/AI" KSV="$HOME/KSV" MIK="$HOME/MI-K" d up
   AU_OK=0; AU_BAD=0
   c16() { [ "$(ls "$UI/public/vehicles"/*.png 2>/dev/null | wc -l)" -eq 16 ]; }
   k3()  { [ "$(grep -c 'createKaraokeGeometry(THREE, item.shape' "$MIK/src/components/Studio3D.tsx" 2>/dev/null)" = 3 ]; }
